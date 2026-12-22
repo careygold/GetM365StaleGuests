@@ -1,0 +1,34 @@
+# CSV files produced by running the script (may contain real tenant data)
+M365-Guest-Audit-*.csv
+*.local.csv
+*.csv
+!sample-output/*.csv
+
+# Environment, secrets, and keys
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Dependencies & build artifacts
+node_modules/
+dist/
+coverage/
+
+# Backups & editor files
+*.bak
+*.orig
+*~
+*.swp
+.vscode/
+.idea/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+# Code owners. Every change requires review from the owner.
+* @careygold
+
+# Security-critical paths
+/Get-M365StaleGuests.ps1 @careygold
+/SHA256SUMS.txt @careygold
+/SECURITY.md @careygold
+/.github/ @careygold
+/tests/ @careygold

@@ -1,0 +1,94 @@
+name: Get-M365StaleGuests Security & Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 7 * * 1" # Weekly sweep (Mondays 07:00 UTC)
+
+# Least privilege: read-only access to repository contents.
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ps1-security:
+    name: PowerShell AST, Scope Guard & Hardening Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: PowerShell 7 AST parse check
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath ./Get-M365StaleGuests.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host $_.Message }; throw "AST parse errors: $($errors.Count)" }
+          "AST parse OK ($($PSVersionTable.PSVersion))"
+
+      - name: Read-only Graph scope guard + SHA-256 integrity
+        shell: pwsh
+        run: ./tests/Test-ReadOnlyScopeGuard.ps1
+
+      - name: Verify published checksum file
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Static + behavioral hardening regressions (try/finally disconnect, -SkipGroups scopes, Bidi/control sanitization, -LiteralPath, CSV neutralization, -ContextScope Process, Constrained Language Mode run, symlink refusal, AMSI audit)
+        run: |
+          set -euo pipefail
+          command -v pwsh
+          node tests/ps1-security-test.mjs | tee ps1-test.out
+          if grep -q '^SKIP' ps1-test.out; then echo "::error::Behavioral pwsh checks were skipped"; exit 1; fi
+          grep -q '23/23 PS1 SECURITY TESTS PASSED' ps1-test.out
+
+      - name: PSScriptAnalyzer (fail on any Error, or any Warning outside the documented baseline)
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+          $results = @(Invoke-ScriptAnalyzer -Path ./Get-M365StaleGuests.ps1 -Settings ./tests/PSScriptAnalyzerSettings.psd1)
+          $results | Format-Table RuleName, Line, Severity, Message -AutoSize | Out-String -Width 200 | Write-Host
+          $bad = @($results | Where-Object { $_.Severity -in @('Error', 'Warning') })
+          if ($bad.Count -gt 0) { throw "PSScriptAnalyzer reported $($bad.Count) Error/Warning finding(s) outside the baseline" }
+          "PSScriptAnalyzer OK"
+
+  secret-scan:
+    name: Gitleaks Secret Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Gitleaks CLI (pinned version + SHA-256 verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks version
+
+      - name: Scan full git history for secrets
+        run: ./gitleaks git --redact=100 --no-banner --exit-code 1 .
+
+      - name: Scan working tree for secrets
+        run: ./gitleaks dir --redact=100 --no-banner --exit-code 1 .

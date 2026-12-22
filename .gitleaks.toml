@@ -1,0 +1,6 @@
+# Gitleaks configuration for the Get-M365StaleGuests repository.
+# Uses the default gitleaks ruleset; no allowlists, so nothing is exempted from scanning.
+title = "Get-M365StaleGuests gitleaks config"
+
+[extend]
+useDefault = true
